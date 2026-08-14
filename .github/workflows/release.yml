@@ -10,6 +10,11 @@ on:
         options:
           - v0.1.0
           - v0.2.0
+  push:
+    branches:
+      - main
+    paths:
+      - .github/release-recovery-v0.1.0-v0.2.0
 
 permissions:
   contents: write
@@ -18,14 +23,18 @@ permissions:
   artifact-metadata: write
 
 concurrency:
-  group: release-${{ inputs.target_tag }}
+  group: release-${{ inputs.target_tag || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   release:
-    name: Verify, attest, and publish
+    name: Verify, attest, and publish ${{ matrix.target_tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        target_tag: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.target_tag) || '["v0.1.0","v0.2.0"]') }}
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONHASHSEED: "0"
@@ -38,7 +47,7 @@ jobs:
         id: target
         shell: bash
         env:
-          REQUESTED_TAG: ${{ inputs.target_tag }}
+          REQUESTED_TAG: ${{ matrix.target_tag }}
         run: |
           set -Eeuo pipefail
           test "$GITHUB_REF" = "refs/heads/main"
@@ -124,7 +133,7 @@ jobs:
           uv sync --all-extras --group dev
 
       - name: Apply the hash-pinned v0.1.0 verification security overlay
-        if: inputs.target_tag == 'v0.1.0'
+        if: matrix.target_tag == 'v0.1.0'
         shell: bash
         env:
           CONTROL_COMMIT: ${{ github.sha }}
