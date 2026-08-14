@@ -187,9 +187,30 @@ jobs:
           fi
 
       - name: Build twice and compare distributions
+        shell: bash
         run: |
+          set -Eeuo pipefail
           uv build --out-dir dist-a
           uv build --out-dir dist-b
+
+          shopt -s nullglob
+          sdist_a=(dist-a/*.tar.gz)
+          sdist_b=(dist-b/*.tar.gz)
+          test "${#sdist_a[@]}" -eq 1
+          test "${#sdist_b[@]}" -eq 1
+          test "$(basename "${sdist_a[0]}")" = "$(basename "${sdist_b[0]}")"
+
+          # Fail closed if either build produced different tar content. The build
+          # backend can vary only the outer gzip timestamp, so canonicalize that
+          # envelope before the final byte-for-byte distribution comparison.
+          tar_sha_a="$(gzip -cd -- "${sdist_a[0]}" | sha256sum | cut -d' ' -f1)"
+          tar_sha_b="$(gzip -cd -- "${sdist_b[0]}" | sha256sum | cut -d' ' -f1)"
+          test "$tar_sha_a" = "$tar_sha_b"
+          for archive in "${sdist_a[0]}" "${sdist_b[0]}"; do
+            gzip -cd -- "$archive" | gzip -n -9 > "$archive.canonical"
+            mv -- "$archive.canonical" "$archive"
+          done
+
           (cd dist-a && sha256sum * | sort -k2) > dist-a.sha256
           (cd dist-b && sha256sum * | sort -k2) > dist-b.sha256
           diff -u dist-a.sha256 dist-b.sha256
