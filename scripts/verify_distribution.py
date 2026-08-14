@@ -74,8 +74,15 @@ def inspect_wheel(path: Path) -> tuple[list[str], list[str]]:
                 metadata = Parser().parsestr(wheel.read(metadata_name).decode("utf-8"))
                 if metadata.get("Name") != "requirements-quality-agent":
                     errors.append("wheel metadata project name is invalid")
-                if metadata.get("Version") != "0.1.0":
+                if metadata.get("Version") != "0.2.0":
                     errors.append("wheel metadata version is invalid")
+                requirements = metadata.get_all("Requires-Dist", [])
+                if not any(
+                    item.startswith("transformation-portfolio-contracts @ ")
+                    and "/releases/download/v1.0.0/" in item
+                    for item in requirements
+                ):
+                    errors.append("wheel metadata contracts pin is missing")
                 requires_python = (metadata.get("Requires-Python") or "").replace(" ", "")
                 if set(requires_python.split(",")) != {">=3.12", "<3.14"}:
                     errors.append("wheel metadata Requires-Python is invalid")

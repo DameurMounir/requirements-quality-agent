@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "requirements-quality-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Evidence-linked requirements review with deterministic controls and human approval"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -27,6 +27,7 @@ classifiers = [
 dependencies = [
   "langgraph>=1.0,<2",
   "pydantic>=2.12,<3",
+  "transformation-portfolio-contracts @ https://github.com/DameurMounir/transformation-portfolio-contracts/releases/download/v1.0.0/transformation_portfolio_contracts-1.0.0-py3-none-any.whl",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +50,9 @@ requirements-quality-agent = "requirements_quality_agent.presentation.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/requirements_quality_agent"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers"
@@ -82,4 +86,3 @@ plugins = ["pydantic.mypy"]
 
 [tool.bandit]
 exclude_dirs = ["tests"]
-

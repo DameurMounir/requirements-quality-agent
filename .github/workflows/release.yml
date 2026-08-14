@@ -1,0 +1,323 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: "Exact stage release to publish"
+        required: true
+        type: choice
+        options:
+          - v0.1.0
+          - v0.2.0
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+concurrency:
+  group: release-${{ inputs.target_tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, attest, and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONHASHSEED: "0"
+      SOURCE_DATE_EPOCH: "315532800"
+      UV_FROZEN: "1"
+      UV_NO_PROGRESS: "1"
+
+    steps:
+      - name: Select exact release source
+        id: target
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.target_tag }}
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          case "$REQUESTED_TAG" in
+            v0.1.0)
+              release_commit="bf8a30e71759f2ae6ea30f9521739e6ff7f94c56"
+              expected_tree="13162eb0294258baf13a7e3e39389e3d7649ba1e"
+              ;;
+            v0.2.0)
+              release_commit="$GITHUB_SHA"
+              expected_tree=""
+              ;;
+            *)
+              echo "Unsupported release target: $REQUESTED_TAG" >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "tag=$REQUESTED_TAG"
+            echo "commit=$release_commit"
+            echo "expected_tree=$expected_tree"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact release revision with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ steps.target.outputs.commit }}
+
+      - name: Install pinned uv and Python 3.12
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.11.33"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify source identity and preserve any existing tag
+        id: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.target.outputs.commit }}
+          EXPECTED_TREE: ${{ steps.target.outputs.expected_tree }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          source_tree="$(git rev-parse 'HEAD^{tree}')"
+          if [ -n "$EXPECTED_TREE" ]; then
+            test "$source_tree" = "$EXPECTED_TREE"
+          fi
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          test "$RELEASE_TAG" = "v$version"
+
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$RELEASE_COMMIT" origin/main
+          if [ "$RELEASE_TAG" = "v0.2.0" ]; then
+            test "$(git rev-parse origin/main)" = "$RELEASE_COMMIT"
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; replacement is prohibited." >&2
+            exit 1
+          fi
+
+          git fetch --tags --force origin
+          tag_exists="false"
+          tag_object=""
+          if git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+            test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$RELEASE_COMMIT"
+            tag_object="$(git rev-parse "$RELEASE_TAG^{tag}")"
+            tag_exists="true"
+          fi
+          {
+            echo "source_tree=$source_tree"
+            echo "tag_exists=$tag_exists"
+            echo "tag_object=$tag_object"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify and install the locked development environment
+        run: |
+          env -u UV_FROZEN uv lock --check
+          uv sync --all-extras --group dev
+
+      - name: Apply the hash-pinned v0.1.0 verification security overlay
+        if: inputs.target_tag == 'v0.1.0'
+        shell: bash
+        env:
+          CONTROL_COMMIT: ${{ github.sha }}
+          OVERLAY_SHA256: 8aa969bfc38dce74944f00d60b994b6b6fd964c65a784ed8ee87ab76ab5e80f9 # pragma: allowlist secret
+        run: |
+          set -Eeuo pipefail
+          git fetch --no-tags origin "$CONTROL_COMMIT"
+          git show \
+            "$CONTROL_COMMIT:.github/release-locks/v0.1.0-security-overlay.txt" \
+            > "$RUNNER_TEMP/v0.1.0-security-overlay.txt"
+          test "$(sha256sum "$RUNNER_TEMP/v0.1.0-security-overlay.txt" | cut -d' ' -f1)" \
+            = "$OVERLAY_SHA256"
+          uv pip install --python .venv/bin/python --no-deps --require-hashes \
+            -r "$RUNNER_TEMP/v0.1.0-security-overlay.txt"
+          .venv/bin/python -c \
+            "import importlib.metadata as m; assert m.version('gitpython') == '3.1.59'"
+
+      - name: Run complete quality, security, and conformance gates
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+          uv run --no-sync mypy src scripts
+          uv run --no-sync pytest -q \
+            --cov=requirements_quality_agent \
+            --cov-branch \
+            --cov-report=term-missing \
+            --cov-fail-under=90
+          uv run --no-sync python scripts/verify_case.py
+          uv run --no-sync python scripts/validate_analysis.py
+          uv run --no-sync python scripts/export_schemas.py
+          uv run --no-sync python scripts/build_fixture.py
+          uv run --no-sync python scripts/build_openai_result.py
+          uv run --no-sync python scripts/evaluate_rule_baseline.py
+          git diff --exit-code -- schemas case/fixtures/candidate-analysis.json evaluation/results
+          uv run --no-sync python scripts/scan_public_boundary.py
+          uv run --no-sync python scripts/scan_public_boundary.py --history
+          uv run --no-sync bandit -q -r src scripts
+          git ls-files -z | xargs -0 uv run --no-sync detect-secrets-hook \
+            --baseline .secrets.baseline
+          uv export --quiet --all-extras --group dev --no-emit-project \
+            --format requirements-txt \
+            --output-file "$RUNNER_TEMP/audit-raw.txt"
+          git show "$GITHUB_SHA:scripts/prepare_dependency_audit.py" \
+            > "$RUNNER_TEMP/prepare_dependency_audit.py"
+          if [ "$RELEASE_TAG" = "v0.1.0" ]; then
+            .venv/bin/python "$RUNNER_TEMP/prepare_dependency_audit.py" \
+              "$RUNNER_TEMP/audit-raw.txt" "$RUNNER_TEMP/audit.txt" \
+              --baseline-v0-1
+          else
+            .venv/bin/python "$RUNNER_TEMP/prepare_dependency_audit.py" \
+              "$RUNNER_TEMP/audit-raw.txt" "$RUNNER_TEMP/audit.txt"
+          fi
+          uv run --no-sync pip-audit --cache-dir "$RUNNER_TEMP/pip-audit-cache" \
+            --strict --require-hashes -r "$RUNNER_TEMP/audit.txt"
+          if [ "$RELEASE_TAG" = "v0.2.0" ]; then
+            uv run --no-sync portfolio-contracts verify-conformance --json
+            uv run --no-sync portfolio-contracts verify-example --json
+          fi
+
+      - name: Build twice and compare distributions
+        run: |
+          uv build --out-dir dist-a
+          uv build --out-dir dist-b
+          (cd dist-a && sha256sum * | sort -k2) > dist-a.sha256
+          (cd dist-b && sha256sum * | sort -k2) > dist-b.sha256
+          diff -u dist-a.sha256 dist-b.sha256
+          mkdir dist
+          cp dist-a/* dist/
+          uv run --no-sync python scripts/verify_distribution.py
+
+      - name: Smoke-test the wheel in an isolated environment
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          uv export --quiet --no-dev --no-emit-project --format requirements-txt \
+            --output-file "$RUNNER_TEMP/runtime-requirements.txt"
+          uv venv "$RUNNER_TEMP/wheel-smoke" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/wheel-smoke/bin/python" \
+            --require-hashes -r "$RUNNER_TEMP/runtime-requirements.txt"
+          uv pip install --python "$RUNNER_TEMP/wheel-smoke/bin/python" \
+            --no-deps dist/*.whl
+          "$RUNNER_TEMP/wheel-smoke/bin/python" -c \
+            "import requirements_quality_agent; print(requirements_quality_agent.__version__)"
+          "$RUNNER_TEMP/wheel-smoke/bin/requirements-quality-agent" --help
+          if [ "$RELEASE_TAG" = "v0.2.0" ]; then
+            "$RUNNER_TEMP/wheel-smoke/bin/portfolio-contracts" --help
+          fi
+
+      - name: Create or verify the annotated release tag
+        id: tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.target.outputs.commit }}
+          TAG_EXISTS: ${{ steps.source.outputs.tag_exists }}
+        run: |
+          set -Eeuo pipefail
+          if [ "$TAG_EXISTS" != "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag --annotate "$RELEASE_TAG" "$RELEASE_COMMIT" \
+              --message "requirements-quality-agent $RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$RELEASE_COMMIT"
+          tag_object="$(git rev-parse "$RELEASE_TAG^{tag}")"
+          remote_object="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" | cut -f1)"
+          test "$remote_object" = "$tag_object"
+          echo "tag_object=$tag_object" >> "$GITHUB_OUTPUT"
+
+      - name: Stage checksums
+        run: |
+          (cd dist && sha256sum *.whl *.tar.gz | sort -k2 > SHA256SUMS)
+
+      - name: Attest GitHub Actions builder provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+
+      - name: Create exact source-material predicate
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.target.outputs.commit }}
+          RELEASE_TREE: ${{ steps.source.outputs.source_tree }}
+          RELEASE_TAG_OBJECT: ${{ steps.tag.outputs.tag_object }}
+        run: |
+          python - "$RUNNER_TEMP/release-source-material.json" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          repository_uri = f"git+{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+          value = {
+              "name": "publish-requirements-quality-agent-release",
+              "materials": [
+                  {
+                      "name": "annotated release tag",
+                      "uri": f"{repository_uri}@refs/tags/{os.environ['RELEASE_TAG']}",
+                      "digest": {"sha1": os.environ["RELEASE_TAG_OBJECT"]},
+                  },
+                  {
+                      "name": "release source commit",
+                      "uri": f"{repository_uri}@{os.environ['RELEASE_COMMIT']}",
+                      "digest": {"sha1": os.environ["RELEASE_COMMIT"]},
+                  },
+                  {
+                      "name": "release source tree",
+                      "uri": f"{repository_uri}@{os.environ['RELEASE_COMMIT']}#tree",
+                      "digest": {"sha1": os.environ["RELEASE_TREE"]},
+                  },
+              ],
+              "byproducts": {
+                  "releaseTag": os.environ["RELEASE_TAG"],
+                  "deterministicBuild": True,
+                  "qualitySecurityAndConformanceGates": True,
+              },
+              "environment": {
+                  "workflowRef": os.environ["GITHUB_WORKFLOW_REF"],
+                  "workflowCommit": os.environ["GITHUB_SHA"],
+                  "runId": os.environ["GITHUB_RUN_ID"],
+                  "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              },
+          }
+          Path(sys.argv[1]).write_text(
+              json.dumps(value, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          PY
+          python -m json.tool "$RUNNER_TEMP/release-source-material.json" >/dev/null
+
+      - name: Attest exact release source material
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          predicate-type: https://in-toto.io/attestation/link/v0.3
+          predicate-path: ${{ runner.temp }}/release-source-material.json
+
+      - name: Publish the GitHub release
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            dist/*.whl dist/*.tar.gz dist/SHA256SUMS \
+            --verify-tag \
+            --title "Requirements Quality Agent $RELEASE_TAG" \
+            --generate-notes

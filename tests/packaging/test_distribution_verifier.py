@@ -18,14 +18,18 @@ SPEC.loader.exec_module(verifier)
 
 
 def _write_minimal_wheel(path: Path, *, valid_metadata: bool = True) -> None:
-    name = "requirements_quality_agent-0.1.0.dist-info"
+    name = "requirements_quality_agent-0.2.0.dist-info"
     project_name = "requirements-quality-agent" if valid_metadata else "wrong-project"
     entry = verifier.EXPECTED_ENTRY_POINT if valid_metadata else "wrong = target:main"
     metadata = (
         "Metadata-Version: 2.4\n"
         f"Name: {project_name}\n"
-        "Version: 0.1.0\n"
+        "Version: 0.2.0\n"
         "Requires-Python: >=3.12,<3.14\n"
+        "Requires-Dist: transformation-portfolio-contracts @ "
+        "https://github.com/DameurMounir/transformation-portfolio-contracts/"
+        "releases/download/v1.0.0/"
+        "transformation_portfolio_contracts-1.0.0-py3-none-any.whl\n"
         "Classifier: License :: OSI Approved :: Apache Software License\n"
     )
     with zipfile.ZipFile(path, mode="w") as wheel:

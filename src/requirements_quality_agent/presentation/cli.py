@@ -13,6 +13,7 @@ from requirements_quality_agent.application.services import DecisionResult, Revi
 from requirements_quality_agent.config import Settings
 from requirements_quality_agent.domain.enums import ApprovalAction
 from requirements_quality_agent.domain.models import ApprovalSubmission, RevisionEdit
+from requirements_quality_agent.portfolio.adapter import export_requirements_assessment
 from requirements_quality_agent.presentation.factory import build_service
 
 
@@ -176,6 +177,38 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_portfolio_export(args: argparse.Namespace) -> int:
+    settings = _settings(args)
+    store = LocalRunStore(
+        repository_root=settings.repository_root,
+        state_root=settings.state_root,
+    )
+    artifact, approval = store.load_approved(args.run_id)
+    result = export_requirements_assessment(
+        repository_root=settings.repository_root,
+        review=artifact,
+        approval=approval,
+        output=Path(args.output),
+        producer_commit=args.producer_commit,
+        producer_tree=args.producer_tree,
+        identity_map=Path(args.identity_map),
+        artifact_id=args.artifact_id,
+    )
+    _print(
+        {
+            "artifact_id": result.artifact_id,
+            "artifact_sha256": result.artifact_sha256,
+            "chain_sha256": result.chain_sha256,
+            "output": str(result.path.relative_to(settings.repository_root)),
+            "payload_sha256": result.payload_sha256,
+            "raw_sha256": result.raw_sha256,
+            "run_id": args.run_id,
+            "status": "HUMAN_CONFIRMED",
+        }
+    )
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="requirements-quality-agent",
@@ -228,6 +261,22 @@ def parser() -> argparse.ArgumentParser:
     show.add_argument("--state-root")
     show.add_argument("--output-root")
     show.set_defaults(handler=cmd_show)
+
+    portfolio_export = subparsers.add_parser(
+        "portfolio-export",
+        help="export an approved run as RequirementsAssessment.v1",
+    )
+    portfolio_export.add_argument("--run-id", required=True)
+    portfolio_export.add_argument("--output", required=True)
+    portfolio_export.add_argument("--producer-commit", required=True)
+    portfolio_export.add_argument("--producer-tree", required=True)
+    portfolio_export.add_argument(
+        "--identity-map",
+        default="portfolio/atlasbridge-id-map.json",
+    )
+    portfolio_export.add_argument("--artifact-id")
+    portfolio_export.add_argument("--state-root")
+    portfolio_export.set_defaults(handler=cmd_portfolio_export)
     return root
 
 
