@@ -1,0 +1,4 @@
+One-time recovery trigger for the governed v0.1.0 and v0.2.0 releases.
+
+This immutable marker activates the path-scoped push recovery matrix when it is
+first merged to main. Do not modify or delete it after both releases are published.
