@@ -259,3 +259,53 @@ def test_cli_show_handles_a_failure_run_without_a_review_round(
     assert main(["--repo", str(repository), "show", "--run-id", run_id]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown == {"run_id": run_id, "status": "ERROR"}
+
+
+def test_cli_exports_an_approved_portfolio_artifact(
+    repository: Path,
+    capsys: CaptureFixture[str],
+) -> None:
+    run_id = "RUN-CLI-PORTFOLIO"
+    assert main(["--repo", str(repository), "analyze", "--run-id", run_id]) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "--repo",
+                str(repository),
+                "review",
+                "--run-id",
+                run_id,
+                "--action",
+                "APPROVE",
+                "--comment",
+                "Approved for portfolio export.",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "--repo",
+                str(repository),
+                "portfolio-export",
+                "--run-id",
+                run_id,
+                "--output",
+                "artifacts/01-requirements-assessment.v1.json",
+                "--producer-commit",
+                "a" * 40,
+                "--producer-tree",
+                "b" * 40,
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["artifact_id"] == f"RQA-{run_id}"
+    assert payload["status"] == "HUMAN_CONFIRMED"
+    assert payload["output"] == "artifacts/01-requirements-assessment.v1.json"
+    assert (repository / payload["output"]).is_file()

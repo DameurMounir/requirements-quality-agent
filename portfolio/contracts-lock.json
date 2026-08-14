@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0.0",
+  "repository": "DameurMounir/transformation-portfolio-contracts",
+  "release": "v1.0.0",
+  "source_commit_sha": "7362a85f381842d5178fc8b12bad48759fd46ec9",
+  "source_tree_sha": "194c5907711559ffeedc4fb11f104e92cabe132d",
+  "wheel_sha256": "b4ccab6f65443bc29dcc065ddd6c74e2952ba7e8d1ab2c518433eec1c29853a9",
+  "contract": "RequirementsAssessment.v1",
+  "contract_version": "1.0.0",
+  "producer_release": "v0.2.0"
+}

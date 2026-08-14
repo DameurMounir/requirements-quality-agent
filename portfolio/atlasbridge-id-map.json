@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0.0",
+  "canonical_transformation_id": "ATLASBRIDGE-ONBOARDING-TRANSFORMATION-001",
+  "canonical_case_id": "ATLASBRIDGE-ONBOARDING-001",
+  "local_case_id": "ATLASBRIDGE-ONBOARDING-QUALITY-001",
+  "requirements_baseline_id": "ATLASBRIDGE-REQ-001",
+  "relationship": "SAME_SYNTHETIC_TRANSFORMATION"
+}

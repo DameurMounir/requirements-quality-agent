@@ -28,6 +28,7 @@ def repository(tmp_path: Path) -> Path:
     root = tmp_path / "repository"
     root.mkdir()
     shutil.copytree(PROJECT_ROOT / "case", root / "case")
+    shutil.copytree(PROJECT_ROOT / "portfolio", root / "portfolio")
     return root
 
 

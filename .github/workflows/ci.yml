@@ -43,7 +43,7 @@ jobs:
 
       - name: Verify and install the locked development environment
         run: |
-          uv lock --check
+          env -u UV_FROZEN uv lock --check
           uv sync --all-extras --group dev
 
       - name: Lint and formatting
@@ -67,6 +67,11 @@ jobs:
           uv run python scripts/verify_case.py
           uv run python scripts/validate_analysis.py
 
+      - name: Transformation portfolio contract conformance
+        run: |
+          uv run portfolio-contracts verify-conformance --json
+          uv run portfolio-contracts verify-example --json
+
       - name: Generated-artifact drift
         run: |
           uv run python scripts/export_schemas.py
@@ -86,7 +91,10 @@ jobs:
         run: |
           uv export --quiet --all-extras --group dev --no-emit-project \
             --format requirements-txt \
-            --output-file "${RUNNER_TEMP}/audit-${{ matrix.python-version }}.txt"
+            --output-file "${RUNNER_TEMP}/audit-raw-${{ matrix.python-version }}.txt"
+          uv run python scripts/prepare_dependency_audit.py \
+            "${RUNNER_TEMP}/audit-raw-${{ matrix.python-version }}.txt" \
+            "${RUNNER_TEMP}/audit-${{ matrix.python-version }}.txt"
           uv run pip-audit --cache-dir "${RUNNER_TEMP}/pip-audit-cache" \
             --strict --require-hashes \
             -r "${RUNNER_TEMP}/audit-${{ matrix.python-version }}.txt"

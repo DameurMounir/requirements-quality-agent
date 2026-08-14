@@ -32,8 +32,8 @@ frozen synthetic pack and paused before any approval:
 | Exact normalized findings | 43 |
 | Findings blocked by evidence controls | 0 |
 | Draft revision proposals | 4 |
-| Automated tests | 179 passed |
-| Branch-aware test coverage | 93.06% |
+| Automated tests | 194 passed |
+| Branch-aware test coverage | 91.90% |
 
 These figures describe this repository and its frozen fictional case. The
 perfect rule-baseline score is deliberately case-tuned and is **not** an AI
@@ -175,7 +175,26 @@ The reviewer identity in this local demonstration is an integrity binding, not
 enterprise authentication or an electronic signature. This is a portfolio
 case study, not a production approval service.
 
-## Six-branch public method
+## Transformation portfolio interoperability
+
+Release `v0.2.0` adds a fail-closed adapter for the governed five-stage portfolio while preserving
+the original local workflow. After a run receives its existing human `APPROVE` decision,
+`portfolio-export` writes one immutable `RequirementsAssessment.v1` artifact for stakeholder
+alignment and later stages.
+
+```mermaid
+flowchart LR
+    A["Approved local ReviewArtifact"] --> B["Verify ledger, source pack, identity and provenance"]
+    B --> C["Map requirements, findings, evidence and review"]
+    C --> D["Validate schema, authority and TPC-JCS-SHA256-v1 digests"]
+    D --> E["Write-once RequirementsAssessment.v1"]
+```
+
+The adapter pins `transformation-portfolio-contracts v1.0.0` and its exact source commit, tree,
+and release-wheel digest. It neither imports another stage's private package nor shares mutable
+state. See the [interoperability adoption guide](docs/07-portfolio-interoperability/adoption.md).
+
+## Seven-branch public method
 
 The milestone branches preserve how the project was reasoned about and built:
 
@@ -187,6 +206,7 @@ The milestone branches preserve how the project was reasoned about and built:
 | `04-working-vertical` | Complete analyze → review → decide → export journey |
 | `05-evaluation` | Honest metrics, adversarial tests, CI, security, and distribution gates |
 | `06-public-case-study` | This visual README, verified interface capture, and concise public story |
+| `07-portfolio-interoperability` | Portable contract adapter, canonical identity, conformance, lineage root, and release evidence |
 
 The final product is intentionally one controlled vertical—not a collection of
 agents created for appearance.
@@ -200,7 +220,9 @@ agents created for appearance.
 | [`docs/`](docs/) | Problem, process, design decisions, controls, evaluation, and case study |
 | [`evaluation/`](evaluation/) | Method inputs, adversarial scenarios, and generated results |
 | [`tests/`](tests/) | Unit, integration, security, evaluation, and package proofs |
+| [`portfolio/`](portfolio/) | Canonical AtlasBridge identity and exact contracts-release lock |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Two-version quality and security gate |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Exact-source deterministic release and provenance gate |
 
 ## Limitations
 
@@ -219,4 +241,3 @@ See the concise [public case study](docs/06-public-case-study/case-study.md) and
 Original software is licensed under [Apache License 2.0](LICENSE). Synthetic
 case data and original documentation are licensed under
 [CC BY 4.0](DATA_LICENSE.md).
-
